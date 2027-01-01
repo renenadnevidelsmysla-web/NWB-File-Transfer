@@ -1,0 +1,107 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
+const { randomBytes } = require('node:crypto')
+const { mkdtemp, mkdir, writeFile, readFile, readdir, rm } = require('node:fs/promises')
+const { join } = require('node:path')
+const { Store, relayURL, cleanId } = require('../storage.cjs')
+const { Engine } = require('../engine.cjs')
+const { safeName, parseOffer, receiveBody } = require('../protocol.cjs')
+
+test('guardrails for incoming files, identifiers and relays', () => {
+  for (const raw of ['../test', 'C:\\CON', 'test\u202edoc','..','\n']) {
+    assert.doesNotMatch(safeName(raw), /[\/\\:\p{Cf}\p{Cc}]/u)
+  }
+  assert.equal(safeName('CON.txt'), '_CON.txt')
+  assert.equal(safeName('.desktop.ini'), 'desktop.ini.download')
+  assert.equal(safeName('file.LNK'), 'file.LNK.download')
+  assert.throws(()=>cleanId('1234'))
+  assert.throws(()=>relayURL('http://untrusted.tld'))
+  assert.throws(()=>relayURL('https://user:pass@example.org'))
+  assert.equal(relayURL('https://example.org'), 'https://example.org/')
+  for (const size of [-1, 0.1, 2 ** 41, '123']) {
+    assert.throws(()=>parseOffer({version:1, nick:'N', kind:'files',files:[{name:'a',size}]}))
+  }
+})
+
+test('checksum error leaves no file and no partial download', async t=>{
+  const dir=await mkdtemp(join(process.cwd(),'.test-hash-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const job={kind:'files',files:[{name:'a.txt',size:10}],advance(){}}
+  await assert.rejects(receiveBody(job,{readExact:async n=>Buffer.alloc(n)},dir), /SHA-256/)
+  assert.deepEqual(await readdir(dir),[])
+})
+
+test('two profiles over an independent Iroh relay', {skip:!process.env.NWB_TEST_RELAY, timeout:55000}, async t=>{
+  const dir = await mkdtemp(join(process.cwd(),'.test-'))
+  const aHome = join(dir,'a')
+  const bHome = join(dir,'b')
+  const a = new Engine(new Store(aHome,join(aHome,'in')))
+  const b = new Engine(new Store(bHome,join(bHome,'in')))
+  const target = b.store.profile.id
+  t.after(async()=>{
+    await Promise.all([a.stop(),b.stop()])
+    a.store.close()
+    b.store.close()
+    const reloaded = new Store(bHome, '')
+    assert.equal(reloaded.profile.id,target)
+    assert.equal(reloaded.profile.nick,'Соня')
+    assert.ok(reloaded.history().rows.some(row=>row.kind==='files' && row.status==='done'))
+    reloaded.close()
+    await rm(dir, {recursive:true,force:true})
+  })
+  a.store.update({...a.store.profile,nick:'Лев',relay:process.env.NWB_TEST_RELAY})
+  b.store.update({...b.store.profile,nick:'Соня',relay:process.env.NWB_TEST_RELAY})
+  await Promise.all([a.start(),b.start()])
+  await Promise.all([a.ep.online(), b.ep.online()])
+  await assert.rejects(a.send({target:a.store.profile.id,kind:'text', message:'self'}))
+  let via
+  b.on('incomingPath', kind=>{if(kind === 'relay') via=true})
+  async function transfer(from,to,data,accept=true) {
+    const results = Promise.all([once(from,'finish'),once(to,'finish')])
+    to.once('request', ({id})=>{to.answer(id,accept)})
+    const tx = await from.send({target:to.store.profile.id, ...data})
+    const [[sent],[got]] = await results
+    assert.equal(tx,sent.id)
+    assert.equal(got.status,accept?'done':'declined',JSON.stringify({sent,got}))
+    assert.equal(sent.status,got.status, JSON.stringify({sent,got}))
+    return to.store.detail(got.id)
+  }
+  const msg = 'Привет! Вітаю! <script>\n🌍'.repeat(10000)
+  const received = await transfer(a,b,{kind:'text', message:msg})
+  assert.equal(received.message,msg)
+  assert.ok(via)
+  const dest = b.store.profile.folder
+  await mkdir(dest,{recursive:true})
+  const bytes = randomBytes(5 * 1024 * 1024 + 17)
+  const p = join(dir,'файл.bin')
+  const empty = join(dir, 'пустой.txt')
+  await writeFile(empty, '')
+  await writeFile(p, bytes)
+  await writeFile(join(dest,'файл.bin'),'prior')
+  const got = await transfer(a,b,{kind:'files',paths:[p,empty]})
+  assert.deepEqual(await readFile(got.files[0].path),bytes)
+  assert.equal(await readFile(join(dest,'файл.bin'),'utf8'),'prior')
+  assert.equal(got.files[0].name,'файл (1).bin')
+  assert.equal((await readFile(got.files[1].path)).length,0)
+  assert.equal((await readdir(dest)).length,3)
+  await transfer(b,a,{kind:'text',message:'Ок'})
+  assert.equal(b.store.contacts()[0].nick,'Лев')
+  assert.equal(a.store.contacts()[0].nick,'Соня')
+  assert.equal(b.store.history({direction:'in',search:'ФАЙЛ'}).rows.length,1)
+  const declined = await transfer(b,a,{kind:'text',message:'not accepted'},false)
+  assert.equal(declined.message,'')
+  a.store.remove(declined.id)
+  assert.equal(a.store.history().rows.length,3)
+  const pending = once(b,'request')
+  const finished = Promise.all([once(a,'finish'),once(b,'finish')])
+  const id = await a.send({target,kind:'files',paths:[p]})
+  await pending
+  a.cancel(id)
+  const [[sender],[recipient]]=await finished
+  assert.equal(sender.status,'cancelled')
+  assert.notEqual(recipient.status,'done')
+  assert.equal((await readdir(dest)).length,3)
+  b.store.forget(a.store.profile.id)
+  assert.equal(b.store.contacts().length,0)
+})

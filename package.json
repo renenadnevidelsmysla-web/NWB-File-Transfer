@@ -1,0 +1,33 @@
+{
+  "name": "nwb-transfer",
+  "version": "1.0.0",
+  "description": "Передача файлов и текста между компьютерами",
+  "main": "main.cjs",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "start": "npm run build && electron .",
+    "test": "node --test test/*.test.cjs",
+    "package": "npm run build && node tools/package.mjs",
+    "test:desktop": "node test/desktop.cjs"
+  },
+  "type": "commonjs",
+  "dependencies": {
+    "@number0/iroh": "2.0.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "6.0.3",
+    "@fontsource/jetbrains-mono": "6.0.3",
+    "@resvg/resvg-js": "2.6.2",
+    "electron": "45.8.3",
+    "esbuild": "0.28.2",
+    "lucide": "1.98.0",
+    "playwright": "1.62.1",
+    "png-to-ico": "3.0.2",
+    "qrcode": "1.5.4",
+    "resedit": "3.1.1",
+    "topojson-client": "3.1.0",
+    "world-atlas": "2.0.2"
+  },
+  "productName": "NWB FIle Transfer",
+  "private": true
+}

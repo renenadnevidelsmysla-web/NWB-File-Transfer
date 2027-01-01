@@ -1,0 +1,14 @@
+# Замените ID обоих компьютеров, домен и адрес для уведомлений Let's Encrypt.
+http_bind_addr = "127.0.0.1:3340"
+enable_metrics = false
+enable_quic_addr_discovery = false
+min_protocol_version = "iroh-relay-v3"
+access.allowlist = ["FIRST_FULL_ID", "SECOND_FULL_ID"]
+
+[tls]
+cert_mode = "LetsEncrypt"
+hostname = "relay.example.org"
+contact = "admin@example.org"
+https_bind_addr = "0.0.0.0:443"
+cert_dir = "/var/lib/nwb-relay"
+prod_tls = true
