@@ -1,0 +1,19 @@
+name: Publish verified NWB 1.0.0 archives
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release-input-v1.0.0
+      - run: |
+          cat linux-* > NWB-Linux-x64.tar.gz
+          cat windows-* > NWB-Windows-x64.zip
+          sha256sum --check SHA256SUMS.txt
+          gh release upload v1.0.0 NWB-*.zip NWB-*.tar.gz SHA256SUMS.txt --clobber
+          gh release edit v1.0.0 --draft=false
+        env:
+          GH_TOKEN: ${{ github.token }}
